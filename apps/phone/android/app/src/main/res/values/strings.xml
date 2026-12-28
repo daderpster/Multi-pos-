@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">POS Phone</string>
+    <string name="title_activity_main">POS Phone</string>
+    <string name="package_name">local.posplatform.phone</string>
+    <string name="custom_url_scheme">local.posplatform.phone</string>
+</resources>

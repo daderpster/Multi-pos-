@@ -1,0 +1,38 @@
+{
+  "name": "pos-platform",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "db:start": "pnpm --filter @pos/api db:start",
+    "db:migrate": "pnpm --filter @pos/api db:migrate",
+    "db:seed": "pnpm --filter @pos/api db:seed",
+    "db:generate": "pnpm --filter @pos/api db:generate",
+    "setup": "node scripts/setup.mjs",
+    "dev": "node scripts/dev.mjs",
+    "build": "pnpm --filter @pos/shared build && pnpm --parallel --filter @pos/api --filter @pos/web --filter @pos/tray-agent build && pnpm --filter @pos/desktop build",
+    "test": "pnpm --filter @pos/shared build && pnpm --parallel --filter @pos/shared --filter @pos/api --filter @pos/tray-agent --filter @pos/desktop test",
+    "test:e2e": "node scripts/e2e.mjs",
+    "test:desktop": "node scripts/desktop-check.mjs",
+    "release": "node scripts/release.mjs",
+    "publish:github": "node scripts/publish.mjs",
+    "tray": "pnpm --filter @pos/tray-agent start"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@embedded-postgres/windows-x64",
+      "@embedded-postgres/linux-x64",
+      "@embedded-postgres/darwin-arm64",
+      "@embedded-postgres/darwin-x64",
+      "electron",
+      "esbuild"
+    ],
+    "ignoredOptionalDependencies": [
+      "@napi-rs/canvas"
+    ]
+  }
+}

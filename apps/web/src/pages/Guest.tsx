@@ -1,0 +1,19 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { uuidv7 } from '@pos/shared';
+import { api } from '../lib/api';
+import { money } from '../lib/app';
+import { Button, Note } from '../ui';
+import { pickModifiers } from './pos/tools';
+interface L { id: string; product_id: string; name: string; price: number; qty: number; modifiers: any[] }
+/** What a guest sees after scanning the code on the table. No sign-in; the link itself names the table. */
+export default function Guest() {
+  const token = location.pathname.split('/')[2] ?? ''; const [d, set] = useState<any>(); const [err, setErr] = useState(''); const [cart, setCart] = useState<L[]>([]); const [name, setName] = useState(''); const [sent, setSent] = useState<any>(); const [busy, setBusy] = useState(false); const id = useRef(uuidv7());
+  useEffect(() => { api('GET', `/public/table/${token}`, undefined, { token: null }).then(set, (e) => setErr(e.status === 404 ? 'This table link is not valid. Please ask your server.' : e.message)); }, [token]);
+  const groups = useMemo(() => (d ? d.categories.map((c: any) => ({ ...c, items: d.products.filter((p: any) => p.category_id === c.id) })).filter((c: any) => c.items.length) : []), [d]); const total = cart.reduce((a, l) => a + (l.price + l.modifiers.reduce((x, m) => x + m.price, 0)) * l.qty, 0);
+  const add = async (p: any) => { const modifiers = p.modifier_groups.length ? await pickModifiers(p.name, p.modifier_groups) : []; if (modifiers) setCart((c) => [...c, { id: uuidv7(), product_id: p.id, name: p.name, price: p.price, qty: 1, modifiers }]); };
+  const order = async () => { setBusy(true); setErr(''); try { setSent(await api('POST', `/public/table/${token}/order`, { id: id.current, name, lines: cart.map(({ id, product_id, qty, modifiers }) => ({ id, product_id, qty, modifiers })) }, { token: null })); setCart([]); id.current = uuidv7(); } catch (e) { setErr((e as Error).message); } setBusy(false); };
+  if (!d) return <main className="grid h-full place-items-center p-6">{err ? <Note tone="bad">{err}</Note> : <span className="text-muted">Loading the menu…</span>}</main>;
+  return <main className="mx-auto min-h-full max-w-lg pb-56"><header className="bg-brand px-5 py-6 text-on-brand"><h1 className="text-2xl font-semibold">{d.business}</h1><p>Table {d.table}</p></header>{sent && <div className="p-4"><Note tone="ok">Your order is in the kitchen. The table’s bill is now {money(sent.total, sent.currency ?? d.currency)}. Pay your server when you are ready.</Note></div>}
+    {groups.map((g: any) => <section key={g.id} className="px-4 pt-5"><h2 className="mb-2 text-lg font-semibold">{g.name}</h2><div className="card divide-y divide-line">{g.items.map((p: any) => <button key={p.id} className="flex w-full items-center justify-between px-4 py-3 text-left" onClick={() => void add(p)}><span>{p.name}</span><span className="num flex items-center gap-3">{money(p.price)}<span aria-hidden className="grid size-8 place-items-center rounded-full bg-brand text-lg text-on-brand">+</span></span></button>)}</div></section>)}
+    {cart.length > 0 && <div className="fixed inset-x-0 bottom-0 mx-auto max-w-lg space-y-2 border-t border-line bg-card p-4 shadow-2xl"><div className="max-h-32 overflow-auto text-sm">{cart.map((l) => <div key={l.id} className="flex justify-between py-0.5"><span>{l.name} <span className="text-muted">{l.modifiers.map((m) => m.name).join(', ')}</span></span><button className="underline" onClick={() => setCart(cart.filter((x) => x.id !== l.id))}>Remove</button></div>)}</div>{err && <Note tone="bad">{err}</Note>}<input className="input" aria-label="Your name" placeholder="Your name (optional)" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} /><Button kind="primary" className="min-h-12 w-full" busy={busy} onClick={() => void order()}>Send order, {money(total, d.currency)} before tax</Button></div>}</main>;
+}

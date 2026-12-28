@@ -1,0 +1,2 @@
+# Keep every file exactly as it is: the checks compare database updates and scripts by their bytes.
+* -text

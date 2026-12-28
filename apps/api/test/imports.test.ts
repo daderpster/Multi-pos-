@@ -1,0 +1,49 @@
+import ExcelJS from 'exceljs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
+import { rows, withTenant } from '../src/db/client.js';
+import { business, makeApp, type App, type Biz } from './helpers.js';
+
+let app: App; let b: Biz; beforeAll(async () => { app = await makeApp(); }); afterAll(() => app.close());
+const file = (t: string | Uint8Array) => Buffer.from(t as string).toString('base64'); const send = (list: string, data: string, x: object = {}) => b.ok('POST', `/import/${list}`, { data, location_id: b.loc, ...x }); const all = (q = '') => b.ok('GET', `/products?location_id=${b.loc}&limit=30000${q}`); const one = async (name: string) => (await all()).find((p: any) => p.name === name); const people = () => b.ok('GET', '/customers?limit=30000');
+
+describe('products from another system', () => {
+  beforeAll(async () => { b = await business(app); });
+  it('reads a Shopify export: sizes, further photos, products that are switched off', async () => {
+    const csv = ['Handle,Title,Body (HTML),Vendor,Type,Option1 Name,Option1 Value,Option2 Name,Option2 Value,Variant SKU,Variant Inventory Qty,Variant Price,Variant Barcode,Image Src,Cost per item,Status', 'tee,Beach Tee,"<p>Soft &amp; light</p>",Coastal,Shirts,Size,S,Color,Red,T-S,4,20.00,111,a.jpg,8.00,active', 'tee,,,,,,M,,Red,T-M,5,22.00,112,b.jpg,8.00,', 'tee,,,,,,,,,,,,,c.jpg,,', 'mug,Mug,,Coastal,Home,Title,Default Title,,,MUG,7,9.50,113,d.jpg,3,active', 'old,Old Cap,,,,Title,Default Title,,,CAP,1,5,114,,1,draft'].join('\n');
+    const dry = await send('products', file(csv), { dry_run: true }); expect(dry).toMatchObject({ created: 3, updated: 0, pictures: 1, groups: 1, dry_run: true }); expect(dry.skipped).toEqual([{ row: 6, reason: 'Old Cap: switched off in the other system' }]); expect(await all()).toHaveLength(0);
+    expect(await send('products', file(csv))).toMatchObject({ created: 3 }); expect(await one('Beach Tee M Red')).toMatchObject({ sku: 'T-M', price: 2200, cost: 800, qty: 5, variant_group: 'Beach Tee', variant_options: { Size: 'M', Color: 'Red' }, category: 'Shirts', supplier: 'Coastal', description: 'Soft & light' }); expect(await one('Mug')).toMatchObject({ variant_group: null, variant_options: {}, qty: 7 });
+  });
+  it('reads Square and Lightspeed exports, with stock for the right shop', async () => {
+    const square = 'Token,Item Name,Variation Name,SKU,Description,Category,Price,Current Quantity Shop,Current Quantity Airport\nA1,Coffee,Regular,C-R,Hot,Drinks,3.00,10,99\nA2,Coffee,Large,C-L,Hot,Drinks,4.00,11,99\nA3,Water,Regular,W-1,,Drinks,variable,1,1\nA4,Juice,Regular,J-1,,Drinks,2.50,6,99\n'; const r = await send('products', file(square)); expect(r).toMatchObject({ created: 3, groups: 1 }); expect(r.skipped[0].reason).toMatch(/Water: price "variable"/); expect(await one('Coffee Large')).toMatchObject({ qty: 11, variant_group: 'Coffee', description: 'Hot' }); expect(await one('Juice')).toMatchObject({ qty: 6, variant_group: null });
+    const vend = 'id,handle,sku,name,product_category,variant_option_one_name,variant_option_one_value,supply_price,retail_price,supplier_name,active,inventory_Main_Outlet,inventory_Second\n1,sock,S1,Sock,Wear,Size,S,1.5,4,Knit Co,1,3,4\n2,sock,S2,Sock,Wear,Size,L,1.5,4,Knit Co,1,3,4\n3,hat,H1,Hat,Wear,,,2,9,Knit Co,0,3,4\n'; const v = await send('products', file(vend), { dry_run: true }); expect(v).toMatchObject({ created: 2, groups: 1 }); expect(v.notes[0].reason).toMatch(/2 shops: inventory_Main_Outlet, inventory_Second/); await send('products', file(vend), { mapping: { qty: 'inventory_Second' } }); expect(await one('Sock L')).toMatchObject({ qty: 4, cost: 150 });
+  });
+  it('reads Excel files with a title above, long barcodes and size columns', async () => {
+    const w = new ExcelJS.Workbook(); w.addWorksheet('Items').addRows([['My price list'], [], ['Product name', 'Size', 'Colour', 'Barcode', 'Price', 'Cost', 'Qty.'], ['Dress', 'S', 'Blue', 4006381333931, 49.99, 20.125, 2], ['Dress', 'M', 'Blue', 4006381333948, 49.99, 20.125, 3], ['Rum', '750ml', '', 4006381333955, 30, 12, 1]]); const data = Buffer.from(await w.xlsx.writeBuffer()).toString('base64');
+    expect(await send('products', data)).toMatchObject({ created: 3, groups: 1, notes: [] }); expect(await one('Dress M Blue')).toMatchObject({ price: 4999, qty: 3, sku: '4006381333948', variant_options: { Size: 'M', Color: 'Blue' } }); expect(await one('Rum 750ml')).toMatchObject({ variant_group: null }); expect((await b.call('POST', '/import/products', b.admin, { data: file(Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 1, 2])) })).body.message).toMatch(/\.xls/);
+  });
+  it('updates without wiping, and never mixes up products that have no code', async () => {
+    const before = await one('Mug'); expect(await send('products', file('SKU;Name;Price\nmug;Mug;"10,50"\n'))).toMatchObject({ created: 0, updated: 1 }); expect(await one('Mug')).toMatchObject({ price: 1050, cost: before.cost, category: 'Home', supplier: 'Coastal', qty: 7 });
+    expect(await send('products', file('Name,Price\nPen,1\nPencil,2\n'))).toMatchObject({ created: 2 }); expect(await send('products', file('Name,Price\nEraser,3\nPen,1.50\npen,9\n'))).toMatchObject({ created: 1, updated: 1, skipped: [{ row: 4 }] }); expect((await one('Pen')).price).toBe(150); expect((await one('Pencil')).price).toBe(200); expect((await one('Eraser')).price).toBe(300);
+    const r = await send('products', file('Name,Price,Barcode,SKU\nCup new,3,113,\nGlue,2,4.00638E+12,\nTape,2,113,TP\n')); expect(r).toMatchObject({ created: 2, updated: 1 }); expect(r.notes.map((n: any) => n.reason)).toEqual([expect.stringMatching(/Glue: Excel shortened/), expect.stringMatching(/Tape: barcode 113 already/)]); expect((await one('Cup new')).sku).toBe('MUG');
+  });
+  it('keeps accents from Excel, asks when no price column is found, and brings back what was archived', async () => {
+    await send('products', Buffer.from('Name;Price\nCura\u00e7ao Caf\u00e9;5\n', 'latin1').toString('base64')); const p = await one('Curaçao Café'); expect(p.price).toBe(500); await b.ok('POST', `/products/${p.id}/archive`); await send('products', file('Name,Price\nCuraçao Café,6\n')); expect((await one('Curaçao Café')).price).toBe(600);
+    const no = await b.call('POST', '/import/products', b.admin, { data: file('Naam,Bedrag\nThee,2\n') }); expect(no.body).toMatchObject({ error: 'CSV_COLUMNS', columns: ['Naam', 'Bedrag'] }); expect(await send('products', file('Naam,Bedrag\nThee,2\n'), { mapping: { name: 'Naam', price: 'Bedrag' } })).toMatchObject({ created: 1 });
+  });
+  it('writes opening stock exactly as adding the product by hand does', async () => {
+    const hand = await b.product('By hand', 1000, 2.5, { cost: 333 }); await send('products', file('Name,Price,Cost,Qty\nBy file,10,3.33,2.5\n')); const imp = await one('By file');
+    const look = (pid: string) => withTenant(b.tenant.id, async (tx) => ({ bal: await rows(tx, sql`select qty_on_hand, avg_cost, last_counted_at, stockout_at from inventory_balances where product_id = ${pid}`), layers: await rows(tx, sql`select qty_received, qty_remaining, unit_cost, source, expires_on, location_id from inventory_cost_layers where product_id = ${pid}`), moves: await rows(tx, sql`select type, qty_before, qty_delta, qty_after, unit_cost, cost_value, reason, user_id, location_id from inventory_adjustments where product_id = ${pid}`) })); const x = await look(imp.id); expect(x.moves).toHaveLength(1); expect(x).toEqual(await look(hand.id));
+    await b.ok('POST', '/sales', b.sale([{ product_id: imp.id, qty: 1 }], [{ method: 'cash', amount: 1100 }])); expect((await one('By file')).qty).toBe(1.5);
+  });
+  it('takes a big file in good time', async () => { const t0 = Date.now(); expect(await send('products', file('Name,Price,SKU,Qty\n' + Array.from({ length: 3000 }, (_, i) => `Item ${i},1.25,BIG-${i},2`).join('\n')))).toMatchObject({ created: 3000 }); expect(Date.now() - t0).toBeLessThan(40_000); expect((await all()).length).toBeGreaterThan(3000); }, 60_000);
+});
+describe('customers from another system', () => {
+  beforeAll(async () => { b = await business(app); });
+  it('takes in people once, keeps namesakes apart, and does not touch points earned here', async () => {
+    const csv = "First Name,Last Name,Email Address,Phone Number,Company Name,Points\nAna,Silva,ana@example.com,'+1 555 0100,,120\nAna,Silva,,555 0199,,5\n,,,,Harbour Hotel,\nBo,Lee,not-an-email,555 0111,,\n,,x@example.com,,,\nana,silva,ana@example.com,,,\n"; const dry = await send('customers', file(csv), { dry_run: true }); expect(dry).toMatchObject({ created: 4, updated: 0 }); expect(await people()).toHaveLength(0);
+    const r = await send('customers', file(csv)); expect(r).toMatchObject({ created: 4 }); expect(r.skipped.map((x: any) => x.row)).toEqual([6, 7]); expect(r.notes).toEqual([{ row: 5, reason: expect.stringMatching(/not-an-email/) }]); expect((await people()).map((x: any) => [x.name, x.email, x.phone, x.points])).toEqual(expect.arrayContaining([['Ana Silva', 'ana@example.com', '+1 555 0100', 120], ['Ana Silva', '', '555 0199', 5], ['Harbour Hotel', '', '', 0], ['Bo Lee', '', '555 0111', 0]]));
+    expect(await send('customers', file('Name,Email,Phone,Points\nAna Silva,ana@example.com,,999\nCy Fox,cy@example.com,,\n'))).toMatchObject({ created: 1, updated: 1 }); expect((await people()).find((x: any) => x.email === 'ana@example.com')).toMatchObject({ phone: '+1 555 0100', points: 120 });
+  });
+  it('is only for people who may do it', async () => { const c = await b.staff('Warehouse Clerk'); expect((await b.call('POST', '/import/customers', c.token, { data: file('Name,Phone\nX,1\n') })).status).toBe(403); expect((await b.call('POST', '/import/customers', b.admin, { data: file('Alpha,Beta\n1,2\n') })).body.error).toBe('CSV_COLUMNS'); });
+});

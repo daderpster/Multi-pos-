@@ -1,0 +1,10 @@
+import { useState } from 'react';
+/** One series over time. The exact figures are always in a table beside or below it. */
+export function ColumnChart({ data, format, height = 200, title }: { data: { label: string; value: number }[]; format: (n: number) => string; height?: number; title: string }) {
+  const [at, set] = useState<number | null>(null); const max = Math.max(1, ...data.map((d) => d.value)); const mag = 10 ** Math.floor(Math.log10(max)); const top = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((v) => v >= max)!; const ticks = [0, 0.5, 1]; const every = Math.ceil(data.length / 8);
+  return <figure aria-label={title}><div className="relative ml-20" style={{ height }}>
+    {ticks.map((t) => <div key={t} className="absolute inset-x-0 border-t" style={{ bottom: `${t * 100}%`, borderColor: 'var(--grid)' }}><span className="num absolute right-full -translate-y-1/2 pr-2 text-xs whitespace-nowrap text-muted">{format(top * t)}</span></div>)}
+    <div className="absolute inset-0 flex items-end" onMouseLeave={() => set(null)}>{data.map((d, i) => <button key={d.label} type="button" tabIndex={0} aria-label={`${d.label}: ${format(d.value)}`} onMouseEnter={() => set(i)} onFocus={() => set(i)} onBlur={() => set(null)} className="relative flex h-full flex-1 cursor-default items-end justify-center px-px"><span className="block w-full max-w-6 rounded-t" style={{ height: `${Math.max(0, d.value / top) * 100}%`, background: 'var(--series-1)', opacity: at === null || at === i ? 1 : 0.55 }} />
+      {at === i && <span className={`pointer-events-none absolute bottom-full z-10 mb-1 rounded-md border border-line bg-card px-2.5 py-1.5 text-left text-xs whitespace-nowrap text-ink shadow-lg ${i > data.length / 2 ? 'right-0' : 'left-0'}`} style={{ bottom: `min(${(d.value / top) * 100}%, 80%)` }}><span className="block text-muted">{d.label}</span><b className="text-sm">{format(d.value)}</b></span>}</button>)}</div></div>
+    <div className="mt-1 ml-20 flex text-xs text-muted">{data.map((d, i) => <span key={d.label} className="flex-1 overflow-visible text-center whitespace-nowrap">{i % every === 0 ? d.label : ''}</span>)}</div></figure>;
+}

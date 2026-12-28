@@ -1,0 +1,7 @@
+{
+  "name": "@pos/tray-agent", "version": "1.0.0", "private": true, "type": "module", "main": "dist/electron/main.js", "files": ["dist"], "description": "Windows tray agent: encrypted offline store, LAN hub, printing", "author": "POS Platform",
+  "scripts": { "build": "tsc -p tsconfig.json", "start": "pnpm build && electron .", "start:headless": "tsx src/headless.ts", "package": "pnpm build && electron-builder --win nsis", "test": "vitest run" },
+  "dependencies": { "@pos/shared": "workspace:*", "better-sqlite3-multiple-ciphers": "^13.2.0", "fastify": "^5.12.10", "jose": "^6.3.1", "ws": "^8.23.4" },
+  "devDependencies": { "@types/better-sqlite3": "*", "@types/node": "^24.0.0", "@types/ws": "*", "electron": "^45.8.2", "electron-builder": "^26.18.0", "tsx": "^4.23.16", "typescript": "^7.1.2", "vitest": "^5.1.2" },
+  "build": { "appId": "local.posplatform.tray", "productName": "POS Tray Agent", "directories": { "output": "release" }, "files": ["dist/**", "package.json"], "win": { "target": "nsis" }, "nsis": { "oneClick": false, "perMachine": true } }
+}

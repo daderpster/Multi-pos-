@@ -1,0 +1,7 @@
+{
+  "appId": "local.posplatform.phone",
+  "appName": "POS Phone",
+  "webDir": "../web/dist-phone",
+  "server": { "hostname": "localhost", "androidScheme": "http" },
+  "android": { "allowMixedContent": false }
+}

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+release/
+releases/
+.stage/
+.env
+.data/
+*.log
+*.tsbuildinfo
+test-results/
+dist-phone/
+.keys/
+*.jks
+*.keystore
+server.env
+*.posbackup
