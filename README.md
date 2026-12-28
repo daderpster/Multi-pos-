@@ -87,7 +87,7 @@ pnpm release 1.2.0    # or a version you choose
 pnpm test:desktop     # uses the installed app like a cashier, with throwaway data
 ```
 
-- **Where updates come from:** the latest GitHub release. `pnpm publish:github` puts the newest build there (needs the GitHub CLI, signed in). Without internet, right-click the icon beside the clock and choose an update folder.
+- **Where updates come from:** the latest GitHub release. `pnpm publish:github` puts the newest build there (it uses the sign-in git already has). Without internet, right-click the icon beside the clock and choose an update folder.
 - **Another web address:** build with `POS_UPDATE_URL=https://...` and upload the contents of `releases/` there.
 - **When:** at start and every 4 hours. The app asks before it restarts. If you choose Later, it installs when you quit.
 - **Data:** `%APPDATA%\POS Platform`. It is backed up before each update and is not removed by uninstalling. The database opens only for the Windows account that created it.
