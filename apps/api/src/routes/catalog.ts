@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { barcodeSchema, photoSchema, priceBatchSchema, productSchema, promotionSchema, roundHalfUp, zId, zplLabel } from '@pos/shared';
+import { barcodeSchema, photoSchema, priceBatchSchema, productSchema, promotionSchema, roundHalfUp, zId, type LabelData } from '@pos/shared';
 import { rows } from '../db/client.js';
 import * as s from '../db/schema.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
@@ -82,11 +82,13 @@ export async function catalogRoutes(app: FastifyInstance) {
   tenantRoute(app, 'POST', '/combos', { perm: 'can_manage_catalog', body: z.object({ name: z.string().trim().min(1).max(100), price: z.number().int().min(0), product_ids: z.array(zId).min(2).max(10) }) }, async (c, r) => (await c.tx.insert(s.combos).values({ ...r.body, tenant_id: c.tenantId }).returning())[0]);
   tenantRoute(app, 'POST', '/combos/:id/archive', { perm: 'can_manage_catalog' }, async (c, r) => { const [x] = await c.tx.update(s.combos).set({ archived_at: new Date() }).where(eq(s.combos.id, r.params.id)).returning(); if (!x) throw notFound('Combo'); return x; });
 
+  /* What goes on a label. The PC with the printer draws it, with the store's own layout. */
+  const labelData = (c: Ctx, loc: Awaited<ReturnType<typeof getLocation>>, p: { name: string; sku: string }, code: string | null, price: number, qty = 1): LabelData => ({ name: p.name, barcode: code ?? p.sku, sku: p.sku, business: c.auth.tenant.name, qty, prices: [{ code: loc.primary_currency, cents: price }, ...loc.secondary_currencies.map((x) => ({ code: x.code, cents: roundHalfUp(price * x.rate) }))] });
   /* price batches */
   const labels = async (c: Ctx, batch_id: string) => {
     const [b] = await c.tx.select().from(s.pending_price_batches).where(eq(s.pending_price_batches.id, batch_id)); if (!b) throw notFound('Price batch'); const loc = await getLocation(c, b.location_id);
     const items = await c.tx.select({ i: s.pending_price_items, p: s.products, code: sql<string | null>`(select barcode from product_barcodes b where b.product_id = ${s.products.id} order by is_primary desc limit 1)` }).from(s.pending_price_items).innerJoin(s.products, eq(s.products.id, s.pending_price_items.product_id)).where(eq(s.pending_price_items.batch_id, batch_id)).orderBy(asc(s.products.name));
-    return { batch: b, items: items.map(({ i, p }) => ({ ...i, name: p.name, sku: p.sku, ...(c.has('can_view_cost_margin') ? {} : { old_cost: undefined, new_cost: undefined, cost_delta: undefined }) })), labels: items.map(({ i, p, code }) => ({ name: p.name, zpl: zplLabel({ name: p.name, barcode: code ?? p.sku, sku: p.sku, prices: [{ code: loc.primary_currency, cents: i.new_price }, ...loc.secondary_currencies.map((x) => ({ code: x.code, cents: roundHalfUp(i.new_price * x.rate) }))] }) })) };
+    return { batch: b, items: items.map(({ i, p }) => ({ ...i, name: p.name, sku: p.sku, ...(c.has('can_view_cost_margin') ? {} : { old_cost: undefined, new_cost: undefined, cost_delta: undefined }) })), layouts: loc.settings.labels ?? [], labels: items.map(({ i, p, code }) => labelData(c, loc, p, code, i.new_price)) };
   };
   tenantRoute(app, 'GET', '/price-batches', {}, async (c) => (await c.tx.select({ b: s.pending_price_batches, location: s.locations.name, items: sql<number>`(select count(*) from pending_price_items i where i.batch_id = ${s.pending_price_batches.id})::int` }).from(s.pending_price_batches).innerJoin(s.locations, eq(s.locations.id, s.pending_price_batches.location_id)).orderBy(desc(s.pending_price_batches.created_at)).limit(200)).map(({ b, ...x }) => ({ ...b, ...x, ...(c.has('can_view_cost_margin') ? {} : { cost_delta: undefined }) })));
   tenantRoute(app, 'GET', '/price-batches/:id', {}, (c, r) => labels(c, r.params.id));
@@ -113,9 +115,9 @@ export async function catalogRoutes(app: FastifyInstance) {
   });
   tenantRoute(app, 'POST', '/price-batches/:id/cancel', { perm: 'can_manage_catalog' }, async (c, r) => { const [b] = await c.tx.update(s.pending_price_batches).set({ status: 'cancelled' }).where(and(eq(s.pending_price_batches.id, r.params.id), eq(s.pending_price_batches.status, 'pending_label_print'))).returning(); if (!b) throw conflict('BATCH_DONE', 'Only a pending batch can be cancelled.'); return b; });
   tenantRoute(app, 'POST', '/labels', { perm: ['can_activate_price_batch', 'can_manage_catalog'], body: z.object({ location_id: zId, items: z.array(z.object({ product_id: zId, qty: z.number().int().min(1).max(500) })).min(1).max(500) }) }, async (c, r) => {
-    const loc = await getLocation(c, r.body.location_id); const out = [];
-    for (const i of r.body.items) { const [p] = await c.tx.select({ p: s.products, o: s.location_product_settings.price_override, code: sql<string | null>`(select barcode from product_barcodes b where b.product_id = ${s.products.id} order by is_primary desc limit 1)` }).from(s.products).leftJoin(s.location_product_settings, and(eq(s.location_product_settings.product_id, s.products.id), eq(s.location_product_settings.location_id, loc.id))).where(eq(s.products.id, i.product_id)); if (!p) throw notFound('Product'); const price = p.o ?? p.p.price; out.push({ name: p.p.name, zpl: zplLabel({ name: p.p.name, barcode: p.code ?? p.p.sku, sku: p.p.sku, prices: [{ code: loc.primary_currency, cents: price }, ...loc.secondary_currencies.map((x) => ({ code: x.code, cents: roundHalfUp(price * x.rate) }))] }, i.qty) }); }
-    return { labels: out };
+    const loc = await getLocation(c, r.body.location_id); const out: LabelData[] = [];
+    for (const i of r.body.items) { const [p] = await c.tx.select({ p: s.products, o: s.location_product_settings.price_override, code: sql<string | null>`(select barcode from product_barcodes b where b.product_id = ${s.products.id} order by is_primary desc limit 1)` }).from(s.products).leftJoin(s.location_product_settings, and(eq(s.location_product_settings.product_id, s.products.id), eq(s.location_product_settings.location_id, loc.id))).where(eq(s.products.id, i.product_id)); if (!p) throw notFound('Product'); const price = p.o ?? p.p.price; out.push(labelData(c, loc, p.p, p.code, price, i.qty)); }
+    return { layouts: loc.settings.labels ?? [], labels: out };
   });
 
   /* competitor migration */

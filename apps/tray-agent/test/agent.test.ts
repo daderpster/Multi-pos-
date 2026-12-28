@@ -78,3 +78,14 @@ describe('stores without PINs', () => {
     const snap = a.store.get<any>('snapshot'); snap.location.settings.accountability = 'shared_pin'; a.store.set('snapshot', snap); expect((await call('POST', '/solo', { user_id: cashier }, none)).body.error).toBe('PIN_REQUIRED');
   });
 });
+describe('printing', () => {
+  it('works before pairing, and that token opens nothing else', async () => {
+    const got: Buffer[] = []; const printer = net.createServer((c) => { c.on('data', (d) => got.push(d)); }); await new Promise<void>((r) => printer.listen(0, '127.0.0.1', r));
+    const port = await freePort(); const a = await startAgent({ file: join(dir, 'fresh.db'), key: 'cd'.repeat(32), apiUrl: cloud.url, origins: [ORIGIN], port, hubPort: await freePort(), syncMs: 3600_000 }); agents.push(a);
+    const call = async (method: string, path: string, body?: unknown, token = '', origin = ORIGIN) => { const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { origin, 'x-agent-token': token, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : method === 'POST' ? '{}' : undefined }); return { status: r.status, body: (await r.json()) as any }; };
+    expect((await call('POST', '/connect', undefined, '', 'https://evil.example')).status).toBe(403); expect((await call('POST', '/print', { role: 'label', data: 'x' })).status).toBe(401);
+    const token = (await call('POST', '/connect')).body.print_token; expect((await call('POST', '/connect')).body.print_token).toBe(token); expect((await call('POST', '/print', { role: 'label', data: '^XA^XZ' }, token)).body.error).toBe('NO_PRINTER');
+    expect((await call('POST', '/printers', { label: { type: 'tcp', host: '127.0.0.1', port: (printer.address() as net.AddressInfo).port } }, token)).status).toBe(200); expect((await call('GET', '/printer-state?role=label', undefined, token)).body).toMatchObject({ seen: true, ready: true }); expect((await call('GET', '/printer-state?role=receipt', undefined, token)).body.error).toBe('NO_PRINTER'); const big = `^XA${'A'.repeat(300_000)}^XZ`; expect((await call('POST', '/print', { role: 'label', data: big }, token)).status).toBe(200);
+    for (let i = 0; i < 50 && Buffer.concat(got).length < big.length; i++) await new Promise((r) => setTimeout(r, 20)); expect(Buffer.concat(got).toString()).toBe(big); for (const [m, p] of [['GET', '/snapshot'], ['POST', '/sale'], ['POST', '/sync'], ['GET', '/docs']]) expect((await call(m, p, undefined, token)).status, p).toBe(401); await new Promise((r) => printer.close(r));
+  });
+});

@@ -1,48 +1,44 @@
 import { formatMoney } from './money.js';
 import { qtyText } from './weight.js';
 
-const zplSafe = (s: string) => s.replace(/[\^~\\]/g, ' ').replace(/[\r\n]+/g, ' ').slice(0, 60);
-export interface LabelData { name: string; barcode: string; sku: string; prices: { code: string; cents: number }[] }
-/** 2.25" x 1.25" at 203 dpi. Only name, barcode, SKU and prices: no vendor, cost or date codes. */
-export function zplLabel(d: LabelData, qty = 1): string {
-  const code = d.barcode.replace(/[^\x20-\x7e]/g, '').replace(/[\^~]/g, '');
-  const bc = /^\d{12,13}$/.test(code) ? `^BEN,60,Y,N^FD${code.padStart(13, '0').slice(0, 12)}^FS` : `^BCN,60,Y,N,N^FD${code}^FS`;
-  return ['^XA', '^CI28', '^PW457', '^LL254', `^FO15,12^A0N,28,28^FB427,2,0,L^FD${zplSafe(d.name)}^FS`, `^FO15,76^BY2${bc}`,
-    `^FO15,168^A0N,20,20^FDSKU ${zplSafe(d.sku)}^FS`,
-    ...d.prices.slice(0, 3).map((p, i) => `^FO${15 + i * 150},198^A0N,${i ? 24 : 36},${i ? 24 : 36}^FD${formatMoney(p.cents, p.code)}^FS`),
-    `^PQ${Math.max(1, Math.min(500, Math.floor(qty)))}`, '^XZ'].join('\n');
-}
-
 const ESC = '\x1b'; const GS = '\x1d';
 const clean = (s: string) => s.normalize('NFKD').replace(/[^\x20-\x7e]/g, '');
 export const ESCPOS = {
   init: `${ESC}@`, boldOn: `${ESC}E\x01`, boldOff: `${ESC}E\x00`, center: `${ESC}a\x01`, left: `${ESC}a\x00`,
-  big: `${GS}!\x11`, huge: `${GS}!\x33`, normal: `${GS}!\x00`, cut: `\n\n\n${GS}V\x42\x00`, kick: `${ESC}p\x00\x19\xfa`,
+  big: `${GS}!\x11`, huge: `${GS}!\x33`, normal: `${GS}!\x00`, tall: `${GS}!\x01`, cut: `\n\n\n${GS}V\x42\x00`, cutOnly: `${GS}V\x42\x00`, kick: `${ESC}p\x00\x19\xfa`,
 };
-const row = (l: string, r: string, w = 42) => { const a = clean(l).slice(0, w - r.length - 1); return a + ' '.repeat(Math.max(1, w - a.length - r.length)) + r; };
+/** Cuts at spaces where it can, so no word is lost at the edge of the paper. */
+export function wrapText(s: string, w: number): string[] { const o: string[] = []; let l = ''; for (let word of s.split(' ')) { while (word.length > w) { if (l) { o.push(l); l = ''; } o.push(word.slice(0, w)); word = word.slice(w); } if (l && l.length + 1 + word.length > w) { o.push(l); l = word; } else l = l ? `${l} ${word}` : word; } if (l || !o.length) o.push(l); return o; }
+/** A name with its amount at the right edge. A long name goes on below. */
+const row = (l: string, r: string, w: number) => { const pad = /^ */.exec(l)![0]; const [a, ...more] = wrapText(clean(l).trim(), Math.max(4, w - r.length - 1 - pad.length)); return [pad + a + ' '.repeat(Math.max(1, w - pad.length - a.length - r.length)) + r, ...more.map((x) => `${pad}  ${x}`)].join('\n'); };
+/** How receipts look, from the location's settings. */
+export interface ReceiptLayout { receipt_cols: number; receipt_header: string; receipt_big_name: boolean; receipt_large: boolean; receipt_show_cashier: boolean; receipt_feed: number }
+export const RECEIPT_LAYOUT: ReceiptLayout = { receipt_cols: 42, receipt_header: '', receipt_big_name: true, receipt_large: false, receipt_show_cashier: true, receipt_feed: 3 };
 export interface ReceiptData {
   business: string; location: string; receipt_no: string; date: string; cashier: string; currency: string; order_no?: string | null; table?: string | null;
   lines: { name: string; qty: number; total: number; modifiers?: string[]; unit?: string; unit_price?: number }[]; offers?: { name: string; saving: number }[];
   subtotal: number; discount: number; taxes: Record<string, number>; gratuity: number; tip: number; total: number;
   payments: { method: string; currency: string; amount: number; rate: number }[]; change?: { currency: string; amount: number } | null;
-  footer?: string; training?: boolean; bag_checklist?: boolean;
+  footer?: string; training?: boolean; bag_checklist?: boolean; layout?: Partial<ReceiptLayout>;
 }
 export function escposReceipt(r: ReceiptData): string {
+  const y = { ...RECEIPT_LAYOUT, ...r.layout }; const w = y.receipt_cols; const line = `${'-'.repeat(w)}\n`; const amt = (l: string, n: number | string) => `${row(l, typeof n === 'number' ? (n / 100).toFixed(2) : n, w)}\n`; const mid = (t: string, at = w) => t.split('\n').flatMap((x) => wrapText(clean(x).trim(), at)).join('\n');
   const o: string[] = [ESCPOS.init, ESCPOS.center];
   if (r.training) o.push(ESCPOS.boldOn, '*** TRAINING - NOT A SALE ***\n', ESCPOS.boldOff);
-  o.push(ESCPOS.big, `${clean(r.business)}\n`, ESCPOS.normal, `${clean(r.location)}\n`);
+  o.push(y.receipt_big_name ? ESCPOS.big : ESCPOS.boldOn, `${mid(r.business, y.receipt_big_name ? Math.floor(w / 2) : w)}\n`, y.receipt_big_name ? ESCPOS.normal : ESCPOS.boldOff, `${mid(r.location)}\n`); if (y.receipt_header.trim()) o.push(`${mid(y.receipt_header)}\n`);
   if (r.order_no) o.push(ESCPOS.huge, ESCPOS.boldOn, `#${r.order_no}\n`, ESCPOS.boldOff, ESCPOS.normal);
-  o.push(ESCPOS.left, `${r.receipt_no}  ${r.date}\nCashier: ${clean(r.cashier)}${r.table ? `   Table: ${clean(r.table)}` : ''}\n`, '-'.repeat(42), '\n');
-  for (const l of r.lines) { o.push(row(`${r.bag_checklist ? '[ ] ' : ''}${qtyText(l.qty, l.unit)} x ${l.name}`, (l.total / 100).toFixed(2)), '\n'); if (l.unit && l.unit !== 'each' && l.unit_price !== undefined) o.push(`     ${(l.unit_price / 100).toFixed(2)} per ${l.unit}\n`); for (const m of l.modifiers ?? []) o.push(`     + ${clean(m)}\n`); }
-  o.push('-'.repeat(42), '\n', row('Subtotal', (r.subtotal / 100).toFixed(2)), '\n');
-  if (r.discount) o.push(row('Discount', (-r.discount / 100).toFixed(2)), '\n'); for (const f of r.offers ?? []) o.push(row(`  ${f.name}`, (-f.saving / 100).toFixed(2)), '\n');
-  for (const [n, a] of Object.entries(r.taxes)) o.push(row(n, (a / 100).toFixed(2)), '\n');
-  if (r.gratuity) o.push(row('Gratuity', (r.gratuity / 100).toFixed(2)), '\n');
-  if (r.tip) o.push(row('Tip', (r.tip / 100).toFixed(2)), '\n');
-  o.push(ESCPOS.boldOn, row('TOTAL', formatMoney(r.total, r.currency)), '\n', ESCPOS.boldOff);
-  for (const p of r.payments) o.push(row(`${p.method}${p.rate !== 1 ? ` @ ${p.rate}` : ''}`, formatMoney(p.amount, p.currency)), '\n');
-  if (r.change?.amount) o.push(row('Change', formatMoney(r.change.amount, r.change.currency)), '\n');
-  o.push('\n', ESCPOS.center, (r.footer ?? 'Thank you!').split('\n').map(clean).join('\n'), ESCPOS.cut);
+  if (y.receipt_large) o.push(ESCPOS.tall); const id = `${r.receipt_no}  ${r.date}`; const who = [y.receipt_show_cashier && `Cashier: ${clean(r.cashier)}`, r.table && `Table: ${clean(r.table)}`].filter(Boolean).join('   ');
+  o.push(ESCPOS.left, id.length > w ? `${r.receipt_no}\n${r.date}\n` : `${id}\n`, who ? `${wrapText(who, w).join('\n')}\n` : '', line);
+  for (const l of r.lines) { o.push(amt(`${r.bag_checklist ? '[ ] ' : ''}${qtyText(l.qty, l.unit)} x ${l.name}`, l.total)); if (l.unit && l.unit !== 'each' && l.unit_price !== undefined) o.push(`     ${(l.unit_price / 100).toFixed(2)} per ${l.unit}\n`); for (const m of l.modifiers ?? []) o.push(`     + ${clean(m)}\n`); }
+  o.push(line, amt('Subtotal', r.subtotal));
+  if (r.discount) o.push(amt('Discount', -r.discount)); for (const f of r.offers ?? []) o.push(amt(`  ${f.name}`, -f.saving));
+  for (const [n, a] of Object.entries(r.taxes)) o.push(amt(n, a));
+  if (r.gratuity) o.push(amt('Gratuity', r.gratuity));
+  if (r.tip) o.push(amt('Tip', r.tip));
+  o.push(ESCPOS.boldOn, amt('TOTAL', formatMoney(r.total, r.currency)), ESCPOS.boldOff);
+  for (const p of r.payments) o.push(amt(`${p.method}${p.rate !== 1 ? ` @ ${p.rate}` : ''}`, formatMoney(p.amount, p.currency)));
+  if (r.change?.amount) o.push(amt('Change', formatMoney(r.change.amount, r.change.currency)));
+  o.push('\n', ESCPOS.center, mid(r.footer ?? 'Thank you!'), '\n'.repeat(Math.max(1, y.receipt_feed)), ESCPOS.cutOnly);
   return o.join('');
 }
 export interface KitchenData { station: string; order_no?: string | null; table?: string | null; server: string; time: string; course: number; rush?: boolean; allergy?: string | null; items: { name: string; qty: number; seat?: number | null; modifiers?: string[]; notes?: string | null }[] }

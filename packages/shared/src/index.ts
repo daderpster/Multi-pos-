@@ -3,6 +3,7 @@ export * from './permissions.js';
 export * from './money.js';
 export * from './cart.js';
 export * from './print.js';
+export * from './label.js';
 export * from './schemas.js';
 export * from './knowledge.js';
 export * from './i18n.js';

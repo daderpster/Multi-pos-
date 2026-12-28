@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { labelLayoutSchema } from './label.js';
 import { PROMO_KINDS } from './promo.js';
 import { UNITS } from './weight.js';
 import { OWN_METHOD, ownProblem } from './tender.js';
@@ -48,6 +49,10 @@ export const locationSettingsSchema = z.object({
   blind_drop: z.boolean().default(false), /** how early a product shows up as expiring */ expiry_days: z.number().int().min(1).max(365).default(14), /** the evening email: who gets it, and from what time */ summary_on: z.boolean().default(false), summary_to: z.string().trim().max(500).default(''), summary_at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time such as 21:00').default('21:00'), idle_lock_seconds: z.number().int().min(0).max(3600).default(180),
   allow_cash_refund: z.boolean().default(true), auto_gratuity_pct: pct.default(0), auto_gratuity_min_guests: z.number().int().min(1).max(100).default(6),
   require_table: z.boolean().default(false), show_cfd: z.boolean().default(true), receipt_footer: z.string().max(300).default('Thank you!'),
+  /** How receipts are printed: characters per line (32 on 58 mm paper), lines above the items, and blank lines before the cut. */
+  receipt_cols: z.number().int().min(24).max(64).default(42), receipt_header: z.string().max(300).default(''), receipt_big_name: z.boolean().default(true), receipt_large: z.boolean().default(false), receipt_show_cashier: z.boolean().default(true), receipt_feed: z.number().int().min(1).max(12).default(3),
+  /** The store's own label layouts, the first one is used unless another is chosen. Empty: the standard label. */
+  labels: z.array(labelLayoutSchema).max(12).default([]),
   kitchen_stations: z.array(z.string().min(1).max(40)).max(12).default(['Kitchen', 'Bar']), speed_keys: z.array(zId).max(60).default([]),
   /** First two digits of labels printed by a scale; empty means not used. */
   weight_label_prefix: z.string().regex(/^(02|2\d)?$/, 'Use 02 or 20 to 29').default(''), price_label_prefix: z.string().regex(/^(02|2\d)?$/, 'Use 02 or 20 to 29').default(''),

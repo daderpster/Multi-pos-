@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyRequest } from 'fastify';
 import { WebSocketServer } from 'ws';
 import { AgentError, Engine } from './engine.js';
-import { detect, installPrinter, printRaw, type Target } from './hardware.js';
+import { detect, installPrinter, printRaw, printerState, type Target } from './hardware.js';
 import { Hub } from './hub.js';
 import { leaseState } from './lease.js';
 import { Store } from './store.js';
@@ -10,7 +10,7 @@ import { Sync, lanAddress } from './sync.js';
 
 export interface AgentOptions { file: string; key: string; apiUrl: string; origins: string[]; port?: number; hubPort?: number; syncMs?: number; onStatus?: (s: AgentStatus) => void }
 export type AgentStatus = ReturnType<ReturnType<typeof makeStatus>>;
-const VERSION = '1.0.0'; type Role = 'receipt' | 'kitchen' | 'bar' | 'label'; const ROLES: Role[] = ['receipt', 'kitchen', 'bar', 'label'];
+const VERSION = '1.0.0'; /** All that the print token may do. */ const PRINTING = ['/hardware', '/hardware/install', '/printers', '/printer-state', '/print']; type Role = 'receipt' | 'kitchen' | 'bar' | 'label'; const ROLES: Role[] = ['receipt', 'kitchen', 'bar', 'label'];
 const makeStatus = (store: Store, sync: Sync, hub: Hub) => () => { const s = store.get<{ register: { id: string; name: string; is_lan_hub: boolean }; business: string }>('snapshot'); return { app: 'pos-tray-agent', version: VERSION, paired: !!store.get('device_token'), register: s?.register ?? null, business: s?.business ?? null, online: sync.online, last_sync: sync.last_sync, error: sync.error, lease: leaseState(store), outbox: store.counts(), hub: { is_hub: hub.isHub, reachable: hub.isHub || hub.reachable, address: hub.isHub ? `http://${lanAddress()}:${hub.port}` : null }, printers: store.get<Partial<Record<Role, Target>>>('printers') ?? {} }; };
 
 export async function startAgent(o: AgentOptions) {
@@ -22,12 +22,14 @@ export async function startAgent(o: AgentOptions) {
   app.addHook('onRequest', async (req, reply) => {
     const origin = req.headers.origin; if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) throw new AgentError(403, 'BAD_HOST', 'Unknown host.'); if (!allowed(origin)) throw new AgentError(403, 'BAD_ORIGIN', 'This page is not allowed to use the Tray Agent.');
     reply.header('access-control-allow-origin', origin).header('vary', 'Origin').header('access-control-allow-headers', 'content-type, x-agent-token, x-session').header('access-control-allow-methods', 'GET, POST, OPTIONS').header('access-control-allow-private-network', 'true').header('access-control-max-age', '600'); if (req.method === 'OPTIONS') return reply.status(204).send();
-    if (['/status', '/pair'].includes(req.url.split('?')[0])) return; if (!same(String(req.headers['x-agent-token'] ?? ''), store.get<string>('local_token') ?? '\0')) throw new AgentError(401, 'AGENT_TOKEN', 'Pair this PC again from Settings.');
+    const path = req.url.split('?')[0]; if (['/status', '/pair', '/connect'].includes(path)) return; if (PRINTING.includes(path) && same(String(req.headers['x-agent-token'] ?? ''), store.get<string>('print_token') ?? '\0')) return; if (!same(String(req.headers['x-agent-token'] ?? ''), store.get<string>('local_token') ?? '\0')) throw new AgentError(401, 'AGENT_TOKEN', 'Pair this PC again from Settings.');
   });
   app.options('/*', async () => ''); app.setErrorHandler((e, _q, r) => { if (e instanceof AgentError) return r.status(e.status).send({ error: e.code, message: e.message, ...e.extra }); if ((e as Error).name === 'ZodError') return r.status(400).send({ error: 'VALIDATION', message: 'Some of the information is missing or not valid.' }); console.error(e); return r.status(500).send({ error: 'AGENT_ERROR', message: 'The Tray Agent had a problem.' }); });
   const who = (req: FastifyRequest) => { const s = sessions.get(String(req.headers['x-session'] ?? '')); if (!s || s.until < Date.now()) throw new AgentError(401, 'BAD_USER', 'Enter your PIN again.'); return s.user_id; }; const body = <T>(req: FastifyRequest) => (req.body ?? {}) as T;
 
   app.get('/status', async () => status());
+  /** Printing works as soon as the program is installed. Pairing is only for offline selling, so this token opens nothing else. */
+  app.post('/connect', async () => { let t = store.get<string>('print_token'); if (!t) store.set('print_token', t = randomBytes(32).toString('base64url')); return { print_token: t }; });
   app.post('/pair', async (req) => { const { device_token } = body<{ device_token?: string }>(req); if (!device_token) throw new AgentError(400, 'VALIDATION', 'The pairing token is missing.'); try { await sync.pair(device_token); } catch (e) { throw new AgentError(400, 'PAIR_FAILED', (e as Error).message); } const token = randomBytes(32).toString('base64url'); store.set('local_token', token); return { agent_token: token, status: status() }; });
   app.get('/snapshot', async () => { const { users, pin_key: _p, lan_key: _l, ...s } = engine.snapshot(); const live = store.allStock(); return { ...s, products: s.products.map((p) => ({ ...p, qty: live[p.id] ?? p.qty })), users: users.map(({ pin_hash: _h, ...u }) => u) }; });
   const begin = ({ pin_hash: _h, ...u }: ReturnType<typeof engine.pin>) => { const session = randomBytes(24).toString('base64url'); sessions.set(session, { user_id: u.id, until: Date.now() + 12 * 3600_000 }); return { session, user: u }; };
@@ -43,6 +45,7 @@ export async function startAgent(o: AgentOptions) {
   app.get<{ Querystring: { lan?: string } }>('/hardware', async (req) => { const devices = await detect(req.query.lan !== '0'); store.set('hardware', { devices, at: new Date().toISOString() }); return { devices }; });
   app.post('/hardware/install', async (req) => { const b = body<{ name: string; host: string }>(req); await installPrinter(b.name, b.host); return { ok: true }; });
   app.post('/printers', async (req) => { const b = body<Record<string, Target | null>>(req); const cur = store.get<Record<string, Target>>('printers') ?? {}; for (const r of ROLES) { const t = b[r]; if (t === null) delete cur[r]; else if (t) { if (!(t.type === 'tcp' ? /^[\w.-]{1,100}$/.test(t.host) && t.port > 0 && t.port < 65536 : typeof t.name === 'string' && t.name.length < 200)) throw new AgentError(400, 'BAD_PRINTER', 'That printer address is not valid.'); cur[r] = t; } } store.set('printers', cur); push(); return cur; });
+  app.get<{ Querystring: { role?: string } }>('/printer-state', async (req) => { const t = (store.get<Partial<Record<string, Target>>>('printers') ?? {})[req.query.role ?? '']; if (!t) throw new AgentError(409, 'NO_PRINTER', 'No printer is chosen.'); return printerState(t); });
   app.post('/print', async (req) => { const b = body<{ role: Role; data: string }>(req); const all = store.get<Partial<Record<Role, Target>>>('printers') ?? {}; const t = all[b.role] ?? (b.role === 'bar' ? all.kitchen : undefined); if (!t) throw new AgentError(409, 'NO_PRINTER', `No ${b.role} printer is set up on this PC.`); if (typeof b.data !== 'string' || !b.data) throw new AgentError(400, 'VALIDATION', 'Nothing to print.'); await printRaw(t, b.data); return { ok: true }; });
   app.server.on('upgrade', (req, socket, head) => { const t = new URL(req.url ?? '/', 'http://x').searchParams.get('token') ?? ''; if (!allowed(req.headers.origin) || !same(t, store.get<string>('local_token') ?? '\0')) { socket.destroy(); return; } sockets.handleUpgrade(req, socket, head, (ws) => ws.send(JSON.stringify({ type: 'status', status: status() }))); });
   await app.listen({ host: '127.0.0.1', port: o.port ?? 8443 }); await sync.start(o.syncMs);

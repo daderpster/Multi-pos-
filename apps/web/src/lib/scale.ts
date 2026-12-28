@@ -11,7 +11,7 @@ export function watchScale(unit: string, on: (r: { weight: number; steady: boole
   let stop = false; let port: any; let reader: any; let timer = 0;
   const run = (async () => {
     try {
-      if (!set || !canScale()) return; port = (await serial().getPorts())[0]; if (!port) throw new Error('The scale is not connected. Choose it again in Settings, This PC.'); if (stop) return;
+      if (!set || !canScale()) return; port = (await serial().getPorts())[0]; if (!port) throw new Error('The scale is not connected. Choose it again in Settings, Printers and this PC.'); if (stop) return;
       await port.open({ baudRate: set.baud, dataBits: set.bits, parity: set.parity, stopBits: 1 }); reader = port.readable.getReader(); const text = new TextDecoder(); let buf = '';
       if (set.ask) { const ask = async () => { const w = port.writable.getWriter(); try { await w.write(new TextEncoder().encode(set.ask === 'W' ? 'W\r' : '\x05')); } finally { w.releaseLock(); } }; await ask(); timer = window.setInterval(() => void ask().catch(() => {}), 400); }
       while (!stop) { const { value, done } = await reader.read(); if (done) break; buf = (buf + text.decode(value, { stream: true })).slice(-400); const parts = buf.split(/[\r\n\x02\x03]+/); buf = parts.pop() ?? ''; for (const p of parts) { const r = p.trim() && readScaleLine(p, unit); if (r) on(r); } }

@@ -17,7 +17,7 @@ export class Sync {
   }
   /** The browser hands over the token; the cloud decides whether it is real. */
   async pair(device_token: string) {
-    const [tenant_id, id] = device_token.split('.'); const r = await this.api<{ lease: string; public_key: string }>('/lease', { token: device_token }); const old = this.store.get<{ tenant_id: string }>('identity'); if (old && old.tenant_id !== tenant_id) this.store.reset();
+    const [tenant_id, id] = device_token.split('.'); const r = await this.api<{ lease: string; public_key: string }>('/lease', { token: device_token }); const old = this.store.get<{ tenant_id: string }>('identity'); if (old && old.tenant_id !== tenant_id) { const keep = ['printers', 'print_token'].map((k) => [k, this.store.get(k)] as const); this.store.reset(); for (const [k, v] of keep) if (v) this.store.set(k, v); /* the printers belong to this PC, whichever store it sells for */ }
     this.store.set('identity', { id, tenant_id }); this.store.set('public_key', r.public_key); this.store.set('device_token', device_token); this.store.db.prepare("delete from kv where key = 'lease'").run(); await acceptLease(this.store, r.lease); this.pulled = 0; await this.run();
   }
   /** A run asked for while another is under way starts right after it, so a sale made meanwhile does not wait for the next heartbeat. */

@@ -34,7 +34,7 @@ describe('receiving and cost', () => {
 describe('price batches', () => {
   it('change nothing until the labels are printed and someone activates them', async () => {
     const p = await b.product('Tag', 1000, 10); const batch = await b.ok('POST', '/price-batches', { location_id: b.loc, name: 'Rise', items: [{ product_id: p.id, new_price: 1200 }] }); const price = async () => (await b.ok('GET', `/pos/bootstrap?location_id=${b.loc}`)).products.find((x: any) => x.id === p.id).price; expect(await price()).toBe(1000);
-    const l = await b.ok('GET', `/price-batches/${batch.id}`); expect(l.labels[0].zpl).toMatch(/\^XA[\s\S]*12\.00[\s\S]*21\.48[\s\S]*\^XZ/); expect((await b.call('POST', `/price-batches/${batch.id}/activate`, clerk.token)).status).toBe(403); const a = await b.ok('POST', `/price-batches/${batch.id}/activate`); expect(a.batch.retail_delta).toBe(2000); expect(await price()).toBe(1200); expect((await b.call('POST', `/price-batches/${batch.id}/activate`, b.admin)).status).toBe(409); expect((await b.call('PATCH', `/products/${p.id}`, b.admin, { price: 1 })).status).toBe(400);
+    const l = await b.ok('GET', `/price-batches/${batch.id}`); expect(l.labels[0]).toMatchObject({ sku: p.sku, qty: 1, prices: [{ cents: 1200 }, { cents: 2148 }] }); expect((await b.call('POST', `/price-batches/${batch.id}/activate`, clerk.token)).status).toBe(403); const a = await b.ok('POST', `/price-batches/${batch.id}/activate`); expect(a.batch.retail_delta).toBe(2000); expect(await price()).toBe(1200); expect((await b.call('POST', `/price-batches/${batch.id}/activate`, b.admin)).status).toBe(409); expect((await b.call('PATCH', `/products/${p.id}`, b.admin, { price: 1 })).status).toBe(400);
   });
 });
 describe('catalog', () => {

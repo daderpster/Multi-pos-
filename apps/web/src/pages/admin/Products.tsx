@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ModifierGroup } from '@pos/shared';
 import { api, get, post, qs, server } from '../../lib/api';
 import { money, useApp, useData } from '../../lib/app';
-import { printLabels } from '../../lib/print';
+import { printLabels } from '../../lib/labels';
 import { Act, Badge, Button, Fields, Modal, MoneyInput, Note, Page, Table, askText, attempt, confirmDialog, dialog, formDialog, toast, viewPhoto, type Field } from '../../ui';
 
 const UNIT: Field = { key: 'unit', label: 'Sold by', type: 'select', options: [['each', 'Piece'], ['kg', 'Weight, price per kg'], ['lb', 'Weight, price per lb']], half: true };
@@ -44,7 +44,7 @@ function Detail({ p, close }: { p: any; close: () => void }) {
     {has('can_permanent_delete') && <Button kind="danger" onClick={async () => { if (await confirmDialog(`Delete ${p.name} for good?`, 'This cannot be undone. A product with sales or stock history cannot be deleted; archive it instead.', 'Delete permanently', true) && await attempt(() => api('DELETE', `/products/${p.id}`), 'Product deleted.')) close(); }}>Delete</Button>}
     {edit && <Act run={async () => { await post(`/products/${p.id}/${p.archived_at ? 'restore' : 'archive'}`); close(); }} done={p.archived_at ? 'Restored.' : 'Archived. Its history is kept.'}>{p.archived_at ? 'Restore' : 'Archive'}</Act>}
     {(edit || has('can_manage_inventory')) && <Act run={async () => { await post(`/products/${p.id}/availability`, { available: !p.is_available }); close(); }}>{p.is_available ? 'Mark sold out (86)' : 'Back on the menu'}</Act>}
-    <Button onClick={() => void attempt(async () => { const n = await askText('Print labels', 'How many labels?', 'Print', '1', 'number'); if (n) await printLabels((await post('/labels', { location_id: loc.id, items: [{ product_id: p.id, qty: Number(n) }] })).labels, p.sku); })}>Print labels</Button>
+    <Button onClick={() => void attempt(async () => { const n = await askText('Print labels', 'How many labels?', 'Print', '1', 'number'); if (n) await printLabels(await post('/labels', { location_id: loc.id, items: [{ product_id: p.id, qty: Math.max(1, Math.floor(Number(n))) }] }), p.sku); })}>Print labels</Button>
     {edit && <Act kind="primary" run={save} done="Saved.">Save</Act>}</>}>
     <div className="grid gap-6 lg:grid-cols-2 [&>*]:min-w-0"><div className="space-y-4"><Note tone="ok">Sells for {money(p.price_here, loc.primary_currency)} here. To change many prices and print shelf labels together, use <b>Price changes</b> in the menu.</Note><Fields fields={fields} value={v} onChange={(x) => edit && set(x)} />
       <section><h3 className="mb-1 font-semibold">Barcodes</h3>{codes.map((b) => <div key={b.id} className="flex items-center justify-between border-b border-line py-1.5 text-sm"><span className="num">{b.barcode} {b.pack_qty > 1 && <Badge>{b.pack_qty}× pack</Badge>} {b.label}</span>{edit && <Act kind="quiet" run={async () => { await post(`/barcodes/${b.id}/unlink`); setCodes(codes.filter((x) => x.id !== b.id)); }}>Unlink</Act>}</div>)}{edit && <Button className="mt-2" onClick={async () => { const b = await formDialog<any>({ title: 'Add a barcode', submit: 'Add', fields: [{ key: 'barcode', label: 'Barcode' }, { key: 'pack_qty', label: 'Units per scan', type: 'number', hint: 'For example 6 for a six-pack, 24 for a case' }, { key: 'label', label: 'Note', optional: true }], initial: { pack_qty: 1, label: '' }, onSubmit: (x) => post(`/products/${p.id}/barcodes`, x) }); if (b) setCodes([...codes, b]); }}>Add barcode</Button>}</section></div>

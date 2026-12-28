@@ -34,7 +34,7 @@ pnpm dev          # PostgreSQL 16, migrations, demo data, API and web app
 
 Open http://localhost:5173. To use Docker or a managed database, set `DB_MODE=external` and `DATABASE_ADMIN_URL` in `.env`, then `docker compose up -d`.
 
-For offline selling, run `pnpm tray` on the register PC, then in the web app open Settings, This PC, Pair this PC.
+For offline selling, run `pnpm tray` on the register PC, then in the web app open Settings, Printers and this PC, Pair this PC. Printing works without pairing.
 
 ## Demo sign-ins
 
@@ -70,6 +70,8 @@ Signing in opens the **register**. The **menu column** on the left has every pag
 - **Recipes**, under Products, in the restaurant version: what each dish is made of. A sale takes the ingredients out of stock and records what the plate really cost.
 - **Hours and pay**, under Money: hours from *Clock in or out*, corrections, and pay per person.
 - **Reservations**, under Sell, in the restaurant version: bookings per day and a waiting list, shown on the floor plan.
+- **Labels**, under Products: choose the printer, drag a label together on screen for each label size, with the price in every currency of the store, and print a test. The picture is exactly what is printed.
+- **Receipts**, under Settings: receipts have a paper size, header and footer, with an example beside them.
 - **Quotes**, under Sell: save what is on the register as a quote, print or send it, and sell it later at the quoted prices.
 - **Count with a phone**, under Stock: scan the code on the screen with any phone on the same Wi-Fi and count with its camera. Differences are checked before they are used.
 - **Daily summary**, under Setup, Settings, Email: one email each evening with sales, cash differences, low stock and bills.

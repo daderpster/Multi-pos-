@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allocate, computeCart, computeLine, createScanDebounce, detectCombos, effectivePermissions, fatFinger, roundToStep, searchRules, splitBill, toPrimary, uuidv7, uuidv7Time, zplLabel, ageOn, vipTier, DEFAULT_LOYALTY, type TaxRule } from './index.js';
+import { allocate, computeCart, computeLine, createScanDebounce, detectCombos, effectivePermissions, fatFinger, roundToStep, searchRules, splitBill, toPrimary, uuidv7, uuidv7Time, ageOn, vipTier, DEFAULT_LOYALTY, type TaxRule } from './index.js';
 
 const rule = (o: Partial<TaxRule>): TaxRule => ({ id: 'x', name: 'Tax', rate: 10, mode: 'exclusive', is_compound: false, tax_class: 'standard', ...o });
 describe('uuidv7', () => {
@@ -47,7 +47,6 @@ describe('safeguards', () => {
   it('never lets a role carry permanent delete', () => { const p = { can_permanent_delete: true, can_sell: true }; expect(effectivePermissions({ is_super_admin: false, permissions: p }, false).can_permanent_delete).toBe(false); expect(effectivePermissions({ is_super_admin: false, permissions: p }, true).can_permanent_delete).toBe(true); });
   it('detects combos once per unit', () => { const r = detectCombos([{ product_id: 'b', qty: 2, unit_price: 800 }, { product_id: 'f', qty: 1, unit_price: 400 }], [{ id: '1', name: 'Meal', price: 1000, product_ids: ['b', 'f'] }]); expect(r).toMatchObject([{ count: 1, saving: 200 }]); });
   it('computes age and tiers', () => { expect(ageOn('2008-06-02', new Date('2026-06-01T12:00:00'))).toBe(17); expect(ageOn('2008-06-01', new Date('2026-06-01T12:00:00'))).toBe(18); expect(vipTier({ ...DEFAULT_LOYALTY, mode: 'vip_discount' }, 60000)?.name).toBe('Silver'); });
-  it('escapes ZPL control characters', () => { const z = zplLabel({ name: 'Rum^XZ~JA', barcode: '012345678905', sku: 'R1', prices: [{ code: 'USD', cents: 1999 }] }, 2); expect(z.match(/\^XZ/g)).toHaveLength(1); expect(z).not.toContain('~'); expect(z).toContain('^PQ2'); });
 });
 describe('rulebook search', () => {
   it.each([['What happens if I sell an item with zero stock?', 'zero-stock-freeze'], ['can a manager delete a product', 'zero-delete'], ['internet goes down', 'offline'], ['count an item twice in one day', 'recount-guard'], ['customer wants a refund', 'returns'], ['rang cash but they paid card', 'wrong-tender'], ['split the bill between guests', 'bill-split']])('%s', (q, id) => { expect(searchRules(q, 2).map((r) => r.rule.id)).toContain(id); });

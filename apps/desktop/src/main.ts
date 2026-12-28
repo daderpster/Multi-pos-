@@ -92,7 +92,7 @@ async function setLan(on: boolean) {
   config.lan = on; save(); await restart(); if (on) { const { lanAddress } = await sync(); const a = `http://${lanAddress()}:${config.web_port}`; clipboard.writeText(a); void dialog.showMessageBox({ title: NAME, message: `Other devices can now open ${a}`, detail: 'The address is copied.' }); }
 }
 const sync = (): Promise<any> => import(`@pos/tray-agent/dist/${'sync.js'}`); const restart = async () => { paused = true; await stopServer(); try { await startServer(); } catch (e) { fail('The server did not start', (e as Error).message); } paused = false; refresh(); };
-async function setPaused(on: boolean) { if (on) { paused = true; await stopServer(); refresh(); void dialog.showMessageBox({ title: NAME, message: 'The server is stopped, as if the internet were down.', detail: 'A register paired in Settings, This PC keeps selling. Turn this off again to upload its sales.' }); } else await restart(); }
+async function setPaused(on: boolean) { if (on) { paused = true; await stopServer(); refresh(); void dialog.showMessageBox({ title: NAME, message: 'The server is stopped, as if the internet were down.', detail: 'A register paired in Settings, Printers and this PC keeps selling. Turn this off again to upload its sales.' }); } else await restart(); }
 async function pickFolder() { const r = await dialog.showOpenDialog({ title: 'Folder with POS updates', properties: ['openDirectory'] }); if (r.canceled || !r.filePaths[0]) return; config.update_source = checkSource(r.filePaths[0]); save(); refresh(); await check(true); }
 function refresh() {
   if (!tray) return; const from = source();
