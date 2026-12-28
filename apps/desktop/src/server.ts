@@ -31,7 +31,7 @@ try {
   if (process.env.POS_SAMPLE === '1') { say('Adding sample data'); const { seed } = await load('db/seed.js'); await seed({ only }); }
   say('Starting the server');
   const [{ buildApp }, { startRealtime, stopRealtime }, { closeDb }, { billingSweep }, { env }, { setDesktop }, { startBackups }, { startLinks }, { startSummaries }] = await Promise.all([load('app.js'), load('lib/realtime.js'), load('db/client.js'), load('services/billing.js'), load('lib/env.js'), load('lib/desktop.js'), load('services/backup.js'), load('services/link.js'), load('services/summary.js')]);
-  setDesktop({ pickFolder: () => ask('pickFolder'), pickFile: () => ask('pickFile'), openFolder: (p: string) => ask('openFolder', p), info: () => ask('info'), allowLan: () => ask('allowLan'), restored: (x: unknown) => ask('restored', x) });
+  setDesktop({ pickFolder: () => ask('pickFolder'), pickFile: () => ask('pickFile'), openFolder: (p: string) => ask('openFolder', p), info: () => ask('info'), allowLan: () => ask('allowLan'), update: () => ask('update'), checkUpdate: () => ask('checkUpdate'), installUpdate: () => ask('installUpdate'), restored: (x: unknown) => ask('restored', x) });
   const app = await buildApp({ webDir: process.env.POS_WEB_DIR }); startRealtime(app.server as Server);
   await app.listen({ host: env.API_HOST, port: env.API_PORT });
   const sweep = () => void billingSweep().catch(console.error); sweep(); const timer = setInterval(sweep, 6 * 3600_000);

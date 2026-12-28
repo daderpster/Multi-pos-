@@ -30,6 +30,11 @@ export async function installRoutes(app: FastifyInstance) {
   tenantRoute(app, 'GET', '/pc', {}, async () => ({ pc: (await desktop()?.info()) ?? null }));
   tenantRoute(app, 'POST', '/pc/allow-lan', { perm: 'can_manage_settings' }, async (_c, r) => ({ lan: await onThisPc(r.req).allowLan() }));
 
+  /* Updates: shown on the PC itself only, to anyone who works there. A phone or tablet gets null. */
+  tenantRoute(app, 'GET', '/pc/update', {}, async (_c, r) => ({ update: isThisPc(r.req) ? ((await desktop()?.update()) ?? null) : null }));
+  tenantRoute(app, 'POST', '/pc/update/check', {}, async (_c, r) => ({ update: await onThisPc(r.req).checkUpdate() }));
+  tenantRoute(app, 'POST', '/pc/update/install', {}, async (c, r) => { const pc = onThisPc(r.req); const u = await pc.update(); if (!u.ready) throw badRequest('NO_UPDATE', 'There is no update to install yet.'); await audit(c, 'update_started', { detail: { from: u.version, to: u.ready } }); if (!(await pc.installUpdate())) throw badRequest('NO_UPDATE', 'The update cannot start right now.'); return { ok: true }; });
+
   /* main PC */
   app.post('/api/link/:target', { bodyLimit: 16 * 1024 * 1024, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req) => receive((req.params as { target: string }).target, z.object({ data: z.string() }).parse(req.body).data));
   const code = async (c: Ctx, id: string, key: string, address?: string) => { const i = await desktop()?.info(); const urls = address ? [address.replace(/\/+$/, '')] : i ? i.addresses.map((a) => `http://${a}:${i.port}`) : []; if (!urls.length) throw badRequest('ADDRESS_NEEDED', 'Type the web address where the other store can reach this one.'); return writeLink({ target: `${c.tenantId}.${id}`, key, urls: urls.slice(0, 6), owner: c.auth.tenant.name }); };

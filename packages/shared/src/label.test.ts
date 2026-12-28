@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultLabel, dotsPerMm, encodeBarcode, escposReceipt, fitBarcode, labelLayoutSchema, labelProblems, labelText, zplBitmap, zplPack, type LabelData, type ReceiptData } from './index.js';
+import { defaultLabel, dotsPerMm, encodeBarcode, escposReceipt, escposReport, fitBarcode, labelLayoutSchema, labelProblems, labelText, zplBitmap, zplPack, type LabelData, type ReceiptData } from './index.js';
 /** Reads Zebra's compression back, written from the ZPL manual rather than from the packer. */
 function unpack(s: string, stride: number, rows: number): string[] {
   const out: string[] = []; let line = ''; let n = 0; const w = stride * 2; const end = () => { out.push(line); line = ''; };
@@ -19,5 +19,6 @@ describe('labels', () => {
 describe('receipt layout', () => {
   const r: ReceiptData = { business: 'Island Duty-Free Retail', location: 'Punda Flagship', receipt_no: 'OFF-ABCD1234', date: '28/12/2026, 05:12:57', cashier: 'Carla Cashier', currency: 'USD', lines: [{ name: 'Clearance Sunhat (Final Sale) with a very long name', qty: 1, total: 1500 }], subtotal: 1500, discount: 0, taxes: { 'Sales tax': 90 }, gratuity: 0, tip: 0, total: 1590, payments: [{ method: 'cash', currency: 'USD', amount: 1590, rate: 1 }], footer: 'Thank you! Come again soon, we are open every day' };
   it.each([32, 42, 48])('never runs over %i characters, and loses no words', (cols) => { const t = escposReceipt({ ...r, layout: { receipt_cols: cols, receipt_header: 'Tel 555 1234\nTax no. 99', receipt_big_name: false } }).replace(/\x1b@|\x1b[Ea][\s\S]|\x1d![\s\S]|\x1dV[\s\S]{2}/g, ''); for (const l of t.split('\n')) expect(l.length, l).toBeLessThanOrEqual(cols); for (const w of ['Clearance', 'long name', '15.00', 'Tax no. 99', 'every']) expect(t.replace(/\s+/g, ' ')).toContain(w); });
+  it('prints a report within the paper', () => { const t = escposReport({ title: 'Z-1', lines: ['Punda Flagship'], parts: [{ head: 'Sales', rows: [{ l: 'A very long line name that does not fit here', v: '1,234.56', b: true }] }, { head: 'Empty', rows: [] }], notes: ['Correction by Isla: 1 → 2'] }, { receipt_cols: 32 }).replace(/\x1b@|\x1b[Ea][\s\S]|\x1d![\s\S]|\x1dV[\s\S]{2}/g, ''); for (const l of t.split('\n')) expect(l.length, l).toBeLessThanOrEqual(32); expect(t).toContain('1,234.56'); expect(t).not.toContain('Empty'); });
   it('can leave out the cashier', () => { expect(escposReceipt({ ...r, layout: { receipt_show_cashier: false } })).not.toContain('Carla'); });
 });

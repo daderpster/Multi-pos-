@@ -41,6 +41,12 @@ export function escposReceipt(r: ReceiptData): string {
   o.push('\n', ESCPOS.center, mid(r.footer ?? 'Thank you!'), '\n'.repeat(Math.max(1, y.receipt_feed)), ESCPOS.cutOnly);
   return o.join('');
 }
+/** Any report as a receipt: a title, then parts with a name on the left and an amount on the right. */
+export function escposReport(r: { title: string; lines: string[]; parts: { head: string; rows: { l: string; v: string; b?: boolean }[] }[]; notes?: string[] }, layout?: Partial<ReceiptLayout>): string {
+  const y = { ...RECEIPT_LAYOUT, ...layout }; const w = y.receipt_cols; const o = [ESCPOS.init, ESCPOS.center, ESCPOS.big, `${wrapText(clean(r.title), Math.floor(w / 2)).join('\n')}\n`, ESCPOS.normal, ...r.lines.map((l) => `${wrapText(clean(l), w).join('\n')}\n`), ESCPOS.left];
+  for (const p of r.parts) { if (!p.rows.length) continue; o.push(`${'-'.repeat(w)}\n`, ESCPOS.boldOn, `${wrapText(clean(p.head), w).join('\n')}\n`, ESCPOS.boldOff); for (const x of p.rows) o.push(...(x.b ? [ESCPOS.boldOn, `${row(x.l, clean(x.v), w)}\n`, ESCPOS.boldOff] : [`${row(x.l, clean(x.v), w)}\n`])); }
+  for (const n of r.notes ?? []) o.push(`${'-'.repeat(w)}\n${wrapText(clean(n), w).join('\n')}\n`); o.push('\n'.repeat(Math.max(1, y.receipt_feed)), ESCPOS.cutOnly); return o.join('');
+}
 export interface KitchenData { station: string; order_no?: string | null; table?: string | null; server: string; time: string; course: number; rush?: boolean; allergy?: string | null; items: { name: string; qty: number; seat?: number | null; modifiers?: string[]; notes?: string | null }[] }
 export function escposKitchen(k: KitchenData): string {
   const o = [ESCPOS.init, ESCPOS.center, ESCPOS.huge, `${clean(k.table ? `T ${k.table}` : `#${k.order_no ?? ''}`)}\n`, ESCPOS.normal, ESCPOS.boldOn];

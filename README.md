@@ -91,7 +91,7 @@ pnpm test:desktop     # uses the installed app like a cashier, with throwaway da
 
 - **Where updates come from:** the latest GitHub release. `pnpm publish:github` puts the newest build there (it uses the sign-in git already has). Without internet, right-click the icon beside the clock and choose an update folder.
 - **Another web address:** build with `POS_UPDATE_URL=https://...` and upload the contents of `releases/` there.
-- **When:** at start and every 4 hours. The app asks before it restarts. If you choose Later, it installs when you quit.
+- **When:** at start and every 15 minutes. New versions download by themselves, then an **Update ready** button appears in the menu of the app on that PC. It asks before it restarts. Without pressing it, the update installs when you quit. Settings, Printers and this PC shows the version and can check right away.
 - **Data:** `%APPDATA%\POS Platform`. It is backed up before each update and is not removed by uninstalling. The database opens only for the Windows account that created it.
 - **Keys:** put `ANTHROPIC_API_KEY=...` or the Stripe keys in a `server.env` file in that folder, then restart the app.
 - **Retail or restaurant:** the installer asks what the PC is for, and the app has only that version. For a silent install add `/S /EDITION=retail` or `/EDITION=restaurant`.

@@ -15,10 +15,10 @@ beforeAll(async () => {
   await (await import('../src/db/migrate.js')).runMigrations(); await (await import('../src/db/seed.js')).seed({ history: false, only: 'retail' });
   H = await import('./helpers.js'); bk = await import('../src/services/backup.js'); inst = await import('../src/services/install.js'); link = await import('../src/services/link.js');
   app = await (await import('../src/app.js')).buildApp({ rateLimit: false, desktop: true }); await app.listen({ port: 0, host: '127.0.0.1' }); port = (app.server.address() as { port: number }).port;
-  (await import('../src/lib/desktop.js')).setDesktop({ pickFolder: async () => dir, pickFile: async () => file, openFolder: async () => {}, info: async () => ({ lan: true, addresses: ['127.0.0.1'], port, version: '9.9.9' }), allowLan: async () => true, restored: async (x) => { after = x; } });
+  (await import('../src/lib/desktop.js')).setDesktop({ pickFolder: async () => dir, pickFile: async () => file, openFolder: async () => {}, info: async () => ({ lan: true, addresses: ['127.0.0.1'], port, version: '9.9.9' }), allowLan: async () => true, update: async () => upd, checkUpdate: async () => upd, installUpdate: async () => { installed++; return true; }, restored: async (x) => { after = x; } });
 }, 90_000);
 afterAll(async () => { await app.close(); await (await import('../src/db/client.js')).closeDb(); rmSync(dir, { recursive: true, force: true }); });
-const local = { host: 'localhost:4780' }; let code = '';
+const local = { host: 'localhost:4780' }; let code = ''; const upd = { version: '9.9.9', ready: '', checking: false, percent: null, last: null }; let installed = 0;
 
 describe('one version per PC', () => {
   it('seeds and offers only the samples that fit, and asks when nothing was chosen', async () => {
@@ -29,6 +29,10 @@ describe('one version per PC', () => {
   it('a retail PC has no restaurant parts and refuses a restaurant location', async () => {
     a = await H.business(app); const me = await a.ok('GET', '/auth/me'); expect(me.edition).toBe('retail'); expect(me.tenant.modules).toMatchObject({ restaurant: false, kiosk_qr: false, layaway: true });
     expect((await a.call('POST', '/locations', a.admin, { name: 'Bar', operating_mode: 'full_service', primary_currency: 'USD' })).body.error).toBe('OTHER_EDITION');
+  });
+  it('offers an update on this PC only, and installs it only when it is there', async () => {
+    const c = (m: any, p: string, h?: Record<string, string>) => H.call(app, m, p, a.admin, m === 'POST' ? {} : undefined, h); expect((await c('GET', '/pc/update', local)).body.update.version).toBe('9.9.9'); expect((await c('GET', '/pc/update', { host: '192.168.1.5:4780' })).body.update).toBeNull();
+    expect((await c('POST', '/pc/update/install', local)).body.error).toBe('NO_UPDATE'); upd.ready = '10.0.0'; expect((await c('POST', '/pc/update/install', { host: '192.168.1.5:4780' })).body.error).toBe('THIS_PC_ONLY'); expect(installed).toBe(0); expect((await c('POST', '/pc/update/install', local)).status).toBe(200); expect(installed).toBe(1);
   });
 });
 describe('platform owner', () => {

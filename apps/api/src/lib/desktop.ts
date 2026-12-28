@@ -2,9 +2,12 @@ import type { FastifyRequest } from 'fastify';
 import { forbidden } from './errors.js';
 
 export interface PcInfo { lan: boolean; addresses: string[]; port: number; version: string }
+/** `ready` is the version that is downloaded and waits to be installed. */
+export interface UpdateState { version: string; ready: string; checking: boolean; percent: number | null; last: { at: string; error: string } | null }
 /** What only the Windows app can do. The hosted service has none of it. */
 export interface Desktop {
   pickFolder(): Promise<string | null>; pickFile(): Promise<string | null>; openFolder(path: string): Promise<void>; info(): Promise<PcInfo>; allowLan(): Promise<boolean>;
+  update(): Promise<UpdateState>; checkUpdate(): Promise<UpdateState>; installUpdate(): Promise<boolean>;
   /** After a restore: keep the secrets that belong to the restored data, then start again. */
   restored(s: { jwt: string; lease: string; backup_key: string }): Promise<void>;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Badge, Button, attempt } from '../ui';
+import { Badge, Button, Note, attempt } from '../ui';
 import { agentStatus, printAgent } from './agent';
 
 export type Role = 'receipt' | 'kitchen' | 'bar' | 'label';
@@ -28,3 +28,13 @@ export function PrinterPick({ p, role, label }: { p: Printers; role: Role; label
     {guess && <p className="text-sm">Found <b>{guess.name}</b>. <Button className="ml-1" onClick={() => void attempt(() => p.assign(role, guess.target))}>Use this printer</Button></p>}{p.error && <p className="text-sm text-bad">{p.error}</p>}{p.devices && !list.length && !p.error && <p className="text-sm text-muted">Windows has no receipt or label printer installed. Plug it in, switch it on and install its driver, then <button className="underline" onClick={() => void p.find()}>look again</button>.</p>}</div>;
 }
 export const Ready = ({ d }: { d: Device }) => (d.ready ? <Badge tone="ok">Ready</Badge> : <Badge tone="warn">Needs a driver</Badge>);
+export interface PrinterState { seen: boolean; ready: boolean; waiting: number; note: string }
+/** Sent is not printed: a moment after a print, `after` asks Windows whether it is still waiting. */
+export function usePrinterState(p: Printers, role: Role) {
+  const [state, set] = useState<PrinterState | null>(null); const chosen = JSON.stringify(p.chosen(role) ?? null); const check = async () => set(await printAgent<PrinterState>('GET', `/printer-state?role=${role}`, undefined, 25_000));
+  useEffect(() => { set(null); if (chosen !== 'null') void check().catch(() => {}); }, [chosen]); return { state, check, after: async () => { await new Promise((r) => setTimeout(r, 2500)); await check(); } };
+}
+export function PrinterNote({ state, what }: { state: PrinterState | null; what: 'labels' | 'paper' }) {
+  if (!state) return null; const ok = state.ready && !state.waiting;
+  return <Note tone={ok ? 'ok' : 'warn'}>{!state.seen ? 'This printer does not answer. Check its cable and that it is switched on, or choose another one.' : state.waiting ? `Windows is holding ${state.waiting} print${state.waiting === 1 ? '' : 's'} for this printer, so nothing comes out. Switch the printer off and on, and check its cable, ${what} and lid.` : !ok ? `Windows sees the printer, but says it is not ready${state.note ? ` (${state.note})` : ''}. Check that it is switched on and plugged in, has ${what} and is closed.` : 'The printer is there and ready.'}</Note>;
+}

@@ -36,6 +36,9 @@ async function answer(ask: string, arg: any): Promise<unknown> {
   if (ask === 'pickFile') return choose({ title: 'Choose a backup', defaultPath: existsSync(file('backups/daily')) ? file('backups/daily') : undefined, properties: ['openFile'], filters: [{ name: 'POS backup', extensions: ['posbackup'] }] });
   if (ask === 'openFolder') return shell.openPath(String(arg)); if (ask === 'info') { const { lanAddress } = await sync(); return { lan: config.lan, addresses: [...new Set([lanAddress(), hostname()])], port: config.web_port, version: app.getVersion() }; }
   if (ask === 'allowLan') { if (config.lan) return true; if (!(await askLan())) return false; config.lan = true; save(); setTimeout(() => void restart(), 800); return true; }
+  if (ask === 'update') return updateState();
+  if (ask === 'checkUpdate') { if (!app.isPackaged || !source()) throw new Error('Updates only work in the installed app.'); await Promise.race([check(), new Promise((r) => setTimeout(r, 8000))]); return updateState(); }
+  if (ask === 'installUpdate') { if (!updateReady || quitting) return false; setTimeout(() => void install().catch((e: Error) => fail('The update could not be installed', e.message)), 700); return true; } // the page gets its answer first
   if (ask === 'restored') { secrets = { ...secrets, jwt: arg.jwt, lease: arg.lease, backup: arg.backup_key }; keepSecrets(secrets); log('A backup was put back. Starting again.'); setTimeout(() => void restart().then(() => win?.loadURL(url())), 1200); return true; }
   throw new Error(`Unknown request: ${ask}`);
 }
@@ -54,23 +57,26 @@ async function stopAll() { quitting = true; feed?.close(); await agent?.stop().c
 
 /* ---- updates ---- */
 const source = () => config.update_source ?? process.env.POS_UPDATE_SOURCE ?? readJson<{ update_url?: string }>(join(here, 'release.json'))?.update_url ?? installerFolder(file('update-source.txt'));
-let checking = false;
+let checking = false; let percent: number | null = null; let lastCheck: { at: string; error: string } | null = null; let asked = false;
+/** For the page: it shows an "Update ready" button, so nobody has to find the icon beside the clock. */
+const updateState = () => ({ version: app.getVersion(), ready: updateReady, checking, percent, last: lastCheck });
+/** Looks every 15 minutes. By itself it only downloads: a window in the middle of a sale would be in the way. */
 async function check(manual = false) {
-  if (checking || quitting) return; if (updateReady) return offer(); const from = source(); const tell = (message: string, detail = '') => { if (manual) void dialog.showMessageBox({ type: 'info', title: NAME, message, detail }); };
+  if (checking || quitting) return; if (updateReady) { if (manual) await offer(); return; } asked = manual; const from = source(); const tell = (message: string, detail = '') => { if (manual) void dialog.showMessageBox({ type: 'info', title: NAME, message, detail }); };
   if (!app.isPackaged) return tell('Updates only work in the installed app.'); if (!from) return tell('No update source is set.', 'Choose Updates, Choose update folder.');
   if (!/^https?:/.test(from) && !existsSync(join(from, 'latest.yml'))) return tell('No updates found.', `There is no update file in:\n${from}`);
-  checking = true; let busy = false;
+  checking = true; percent = null; let busy = false; let error = '';
   try {
     let address = from; feed?.close(); feed = null; if (!/^https?:/.test(from)) { const f = await serveFolder(from); feed = f; address = f.url; }
     autoUpdater.disableDifferentialDownload = !!feed; /* small downloads only matter over the internet */ autoUpdater.setFeedURL({ provider: 'generic', url: address }); const r = await autoUpdater.checkForUpdates(); busy = !!r?.isUpdateAvailable;
     if (!busy) tell('You have the latest version.', `Version ${app.getVersion()}`); else { tell(`Version ${r!.updateInfo.version} is downloading.`, 'You can keep working.'); await r!.downloadPromise; }
-  } catch (e) { log(`Update check failed: ${(e as Error).message}`); tell('The update check did not work.', (e as Error).message); } finally { checking = false; }
+  } catch (e) { error = (e as Error).message.split('\n')[0].slice(0, 200); log(`Update check failed: ${(e as Error).message}`); tell('The update check did not work.', (e as Error).message); } finally { checking = false; percent = null; lastCheck = { at: new Date().toISOString(), error }; }
 }
 async function offer() { if (process.env.POS_AUTO_INSTALL) return install(); const r = await dialog.showMessageBox({ type: 'info', title: NAME, message: `Version ${updateReady} is ready to install.`, detail: 'The app closes for about a minute. Finish the sale you are working on first. Your data is copied before anything changes.', buttons: ['Restart and update', 'Later'], defaultId: 1, cancelId: 1 }); if (r.response === 0) await install(); }
 /** Everything is closed first: Windows cannot replace files that the database still has open. */
 async function install() { log(`Installing ${updateReady}`); await stopAll(); autoUpdater.quitAndInstall(true, true); }
 autoUpdater.disableWebInstaller = true; autoUpdater.autoDownload = true; autoUpdater.autoInstallOnAppQuit = true; autoUpdater.logger = { info: (m: unknown) => log(String(m)), warn: (m: unknown) => log(String(m)), error: (m: unknown) => log(String(m)) };
-autoUpdater.on('error', () => {}); autoUpdater.on('update-downloaded', (i) => { updateReady = i.version; refresh(); void offer(); });
+autoUpdater.on('error', () => {}); autoUpdater.on('download-progress', (p) => { percent = Math.floor(p.percent); }); autoUpdater.on('update-downloaded', (i) => { updateReady = i.version; refresh(); if (asked || process.env.POS_AUTO_INSTALL) void offer(); });
 
 /* ---- window and menu ---- */
 function openWindow() {
@@ -111,7 +117,7 @@ async function start() {
   const { startAgent } = await import(`@pos/tray-agent/dist/${'server.js'}`); let last = '';
   agent = await startAgent({ file: file('agent.db'), key: secrets.agent, apiUrl: `http://127.0.0.1:${config.web_port}`, origins: [url()], port: Number(process.env.TRAY_PORT ?? 8443), hubPort: Number(process.env.TRAY_HUB_PORT ?? 8444), onStatus: (s: any) => { const t = !s.paired ? 'Running. Offline selling is not set up on this PC' : !s.lease.ok ? 'Offline licence ended' : `${s.online ? 'Online' : 'Offline, selling locally'}. ${s.outbox.pending} sale(s) waiting to upload`; if (t !== last) { last = t; trayLine = t; refresh(); } } }).catch((e: Error) => { trayLine = 'Running without offline selling'; fail('Offline selling and printing are off', /EADDRINUSE/.test(e.message) ? 'Port 8443 or 8444 is already used by another program.' : e.message); return null; });
   refresh(); if (win) { await win.loadURL(url()); } log(`Ready, version ${app.getVersion()}`); console.log('POS_READY', app.getVersion(), url());
-  setTimeout(() => void check(), 15_000 * (process.env.POS_AUTO_INSTALL ? 0 : 1)); setInterval(() => void check(), 4 * 3600_000);
+  setTimeout(() => void check(), 15_000 * (process.env.POS_AUTO_INSTALL ? 0 : 1)); setInterval(() => void check(), 15 * 60_000);
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
