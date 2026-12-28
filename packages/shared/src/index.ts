@@ -17,3 +17,4 @@ export * from './books.js';
 export * from './ops.js';
 export * from './straighten.js';
 export * from './phone.js';
+export * from './reorder.js';

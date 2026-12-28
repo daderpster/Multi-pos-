@@ -65,6 +65,8 @@ Signing in opens the **register**. The **menu column** on the left has every pag
 - **Supplier bills**, under Money: what you owe each supplier, what is due within 7 days and what is late. Receiving a supplier invoice adds its bill. Payments are written down here; no money is moved.
 - **Expenses and profit**, under Money: enter rent, wages and electricity, once or repeating, and see what is left each month.
 - **Expiry dates**, under Stock: give stock a date when it comes in. The list shows what goes bad soonest, and can discount it or write it off.
+- **What to order**, under Stock: what runs out before a new delivery can arrive, from how fast it sells. One order per supplier, to print, email or send by WhatsApp.
+- **Slow stock**, under Stock: what has not sold for 30 days or longer, the money tied up in it, and one discount for what you choose.
 - **Recipes**, under Products, in the restaurant version: what each dish is made of. A sale takes the ingredients out of stock and records what the plate really cost.
 - **Hours and pay**, under Money: hours from *Clock in or out*, corrections, and pay per person.
 - **Reservations**, under Sell, in the restaurant version: bookings per day and a waiting list, shown on the floor plan.

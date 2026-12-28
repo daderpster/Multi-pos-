@@ -1,13 +1,16 @@
 import type { FastifyInstance } from 'fastify';
 import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { adjustSchema, poReceiveSchema, poSchema, rtvSchema, transferReceiveSchema, transferSchema, writeOffSchema, zId, type adjustSchema as AdjustSchema } from '@pos/shared';
+import { adjustSchema, orderHtml, orderText, poReceiveSchema, poSchema, reorderQuerySchema, rtvSchema, transferReceiveSchema, transferSchema, writeOffSchema, zId, type OrderDoc, type adjustSchema as AdjustSchema } from '@pos/shared';
 import { rows } from '../db/client.js';
 import * as s from '../db/schema.js';
 import { badRequest, conflict, notFound } from '../lib/errors.js';
-import { audit, tenantRoute, type Ctx } from '../lib/http.js';
+import { audit, person, requireModule, runAs, tenantRoute, type Ctx } from '../lib/http.js';
 import { emitTenant } from '../lib/realtime.js';
+import { todayAt } from '../services/books.js';
 import { alert, docNumber, getLocation, requireApproval } from '../services/common.js';
+import { mailOf, sendMail } from '../services/mail.js';
+import { reorderList, slowStock } from '../services/restock.js';
 import { lockBalances, moveSerials, moveStock } from '../services/stock.js';
 
 async function product(c: Ctx, id: string) { const [p] = await c.tx.select().from(s.products).where(eq(s.products.id, id)); if (!p) throw notFound('Product'); return p; }
@@ -44,6 +47,20 @@ export async function inventoryRoutes(app: FastifyInstance) {
   const poDetail = async (c: Ctx, id: string) => { const [p] = await rows(c.tx, sql`select p.*, s.name as supplier, l.name as location from purchase_orders p join suppliers s on s.id = p.supplier_id join locations l on l.id = p.location_id where p.id = ${id}`); if (!p) throw notFound('Purchase order'); return { ...p, items: await rows(c.tx, sql`select i.*, pr.name, pr.sku, pr.is_serialized, pr.tracks_expiry, i.qty_ordered - i.qty_received - i.qty_cancelled as backorder from po_items i join products pr on pr.id = i.product_id where i.po_id = ${id} order by pr.name`) }; };
   tenantRoute(app, 'GET', '/purchase-orders', W, (c) => rows(c.tx, sql`select p.*, s.name as supplier, l.name as location, (select coalesce(sum(qty_ordered * unit_cost), 0) from po_items i where i.po_id = p.id) as value, (select coalesce(sum(qty_ordered - qty_received - qty_cancelled), 0) from po_items i where i.po_id = p.id) as backorder from purchase_orders p join suppliers s on s.id = p.supplier_id join locations l on l.id = p.location_id order by p.created_at desc limit 300`));
   tenantRoute(app, 'GET', '/purchase-orders/:id', W, (c, r) => poDetail(c, r.params.id));
+  const poDoc = async (c: Ctx, id: string): Promise<OrderDoc> => {
+    const [x] = await c.tx.select({ o: s.purchase_orders, supplier: s.suppliers.name }).from(s.purchase_orders).innerJoin(s.suppliers, eq(s.suppliers.id, s.purchase_orders.supplier_id)).where(eq(s.purchase_orders.id, id)); if (!x) throw notFound('Purchase order'); const loc = await getLocation(c, x.o.location_id);
+    const lines = await rows<OrderDoc['lines'][number]>(c.tx, sql`select p.name, p.sku, p.unit, coalesce((select b.barcode from product_barcodes b where b.product_id = p.id order by b.is_primary desc limit 1), '') as barcode, i.qty_ordered::float as qty, i.unit_cost::float as unit_cost from po_items i join products p on p.id = i.product_id where i.po_id = ${id} order by p.name`);
+    return { business: c.auth.tenant.name, address: loc.address, location: loc.name, number: x.o.number, date: x.o.created_at.toLocaleDateString('en-CA', { timeZone: loc.timezone }), expected: x.o.expected_at?.toISOString().slice(0, 10) ?? '', supplier: x.supplier, currency: loc.primary_currency, notes: x.o.notes, lines };
+  };
+  tenantRoute(app, 'GET', '/purchase-orders/:id/print', W, async (c, r) => { const d = await poDoc(c, r.params.id); return { html: orderHtml(d), text: orderText(d), number: d.number }; });
+  app.post<{ Params: { id: string } }>('/api/purchase-orders/:id/email', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req) => {
+    const a = await person(req, 'can_manage_warehouse'); requireModule(a, 'warehouse'); const id = zId.parse(req.params.id); const { to } = z.object({ to: z.email('Enter a complete email address').max(200) }).parse(req.body);
+    const { m, d } = await runAs(a, req.ip, async (c) => ({ m: await mailOf(c), d: await poDoc(c, id) })); if (!m) throw badRequest('MAIL_OFF', 'Email is not set up. A manager can do it under Setup, Settings, Email.');
+    await sendMail(m, { to, subject: `Purchase order ${d.number} from ${d.business}`, text: orderText(d), html: orderHtml(d) }); await runAs(a, req.ip, (c) => audit(c, 'po_emailed', { entity: 'purchase_order', entity_id: id, detail: { number: d.number, to } })); return { ok: true };
+  });
+  /** What will run out before a new delivery could arrive, from how fast it really sells. */
+  tenantRoute(app, 'GET', '/reorder', { ...W, query: reorderQuerySchema }, async (c, r) => reorderList(c, await getLocation(c, r.query.location_id), r.query));
+  tenantRoute(app, 'GET', '/slow-stock', { perm: ['can_view_reports', 'can_manage_inventory', 'can_manage_catalog'], query: z.object({ location_id: zId, days: z.coerce.number().int().min(1).max(3650).default(90) }) }, async (c, r) => slowStock(c, await getLocation(c, r.query.location_id), r.query.days, await todayAt(c, r.query.location_id)));
   tenantRoute(app, 'POST', '/purchase-orders', { ...W, body: poSchema }, async (c, r) => {
     const { items, expected_at, ...b } = r.body; await getLocation(c, b.location_id); if (new Set(items.map((i) => i.product_id)).size !== items.length) throw badRequest('DUPLICATE_ITEM', 'Each product can appear once on an order.');
     const [po] = await c.tx.insert(s.purchase_orders).values({ ...b, expected_at: expected_at ? new Date(expected_at) : null, tenant_id: c.tenantId, number: await docNumber(c, 'PO'), created_by: c.user.id }).returning(); await c.tx.insert(s.po_items).values(items.map((i) => ({ ...i, tenant_id: c.tenantId, po_id: po.id }))); return poDetail(c, po.id);

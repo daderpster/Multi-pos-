@@ -71,6 +71,13 @@
       "when": 1798270036953,
       "tag": "0009_phones",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798434414783,
+      "tag": "0010_supplier_lead_days",
+      "breakpoints": true
     }
   ]
 }
